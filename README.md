@@ -422,7 +422,7 @@ GitHub Actions で Terraform の静的解析（Checkov）を自動実行して�
 | terraform validate | terraform-ci.yml | 構文・参照エラーの検出 |
 | terraform plan | terraform-ci.yml | 変更内容の事前確認 |
 | Checkov セキュリティスキャン | terraform-ci.yml | IaC のセキュリティポリシー違反を検出（soft_fail: false） |
-| Go ユニットテスト | go-test.yml | lambda_go/healthcheck 13 件（AWS 接続不要） |
+| Go ユニットテスト | go-test.yml | lambda_go/healthcheck 175 件・カバレッジ 92.6%（AWS 接続不要） |
 | Python ユニットテスト | python-test.yml | scripts/test_validate_config.py 28 件（AWS 接続不要） |
 | TypeScript 型チェック + Jest | ts-test.yml | tsc --noEmit + scripts/validate-config.test.ts 34 件 |
 

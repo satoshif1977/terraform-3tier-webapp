@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-lambda-go/lambda"
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -246,6 +247,38 @@ func (h *EC2Health) UnhealthyCount() int {
 // defaultMetricsNamespace は METRICS_NAMESPACE 未設定時に使う名前空間。
 const defaultMetricsNamespace = "Tier3Webapp/HealthCheck"
 
+// リトライのログ・メトリクスに使う操作名。AWS API 名と揃えておくと、
+// CloudWatch Logs Insights で API 側の記録と突き合わせやすい。
+const (
+	opDescribeTargetHealth   = "DescribeTargetHealth"
+	opDescribeInstanceStatus = "DescribeInstanceStatus"
+	opDescribeDBInstances    = "DescribeDBInstances"
+)
+
+// retrier は Describe 系 API に使うリトライ実行器（retry.go を参照）。
+// 値型なので、フックを差すときは呼び出しごとにコピーする。
+// テストからは Sleep / Config を差し替えて実待機ゼロにできる。
+var retrier = NewRetrier()
+
+// withHooks はログとメトリクスのフックを差したリトライ実行器を返す。
+//
+// OnRetry は 1 つしか持てないので、2 つのフックを合成する。
+// metrics は初期化に失敗すると nil になりうるため、その場合はログだけ差す。
+func withHooks(logger *slog.Logger, metrics *Metrics, op string) Retrier {
+	r := retrier
+	logHook := RetryLogHook(logger, op)
+	if metrics == nil {
+		r.OnRetry = logHook
+		return r
+	}
+	metricsHook := RetryMetricsHook(metrics, op)
+	r.OnRetry = func(attempt int, delay time.Duration, err error) {
+		logHook(attempt, delay, err)
+		metricsHook(attempt, delay, err)
+	}
+	return r
+}
+
 // checkConfig は環境変数から読み取ったチェック対象。
 type checkConfig struct {
 	TargetGroupARN string
@@ -311,7 +344,12 @@ func runHealthCheck(
 	checkErrors := 0
 
 	// ALB
-	albHealth, err := checker.CheckALB(ctx, cfg.TargetGroupARN)
+	// Describe 系はスロットリングされうる。リトライせずに Healthy=false にすると
+	// 健全なのに「異常」と報告してしまうため、一時的な失敗は吸収する。
+	albHealth, err := RetryValue(ctx, withHooks(logger, metrics, opDescribeTargetHealth),
+		opDescribeTargetHealth, func(c context.Context) (*ALBHealth, error) {
+			return checker.CheckALB(c, cfg.TargetGroupARN)
+		})
 	switch {
 	case err != nil:
 		logger.Error("ALB のヘルスチェックに失敗しました", "error", err.Error())
@@ -336,7 +374,10 @@ func runHealthCheck(
 	}
 
 	// EC2
-	ec2Health, err := checker.CheckEC2(ctx, cfg.InstanceIDs)
+	ec2Health, err := RetryValue(ctx, withHooks(logger, metrics, opDescribeInstanceStatus),
+		opDescribeInstanceStatus, func(c context.Context) (*EC2Health, error) {
+			return checker.CheckEC2(c, cfg.InstanceIDs)
+		})
 	switch {
 	case err != nil:
 		logger.Error("EC2 のヘルスチェックに失敗しました", "error", err.Error())
@@ -360,7 +401,10 @@ func runHealthCheck(
 	}
 
 	// RDS
-	rdsHealth, err := checker.CheckRDS(ctx, cfg.DBIdentifier)
+	rdsHealth, err := RetryValue(ctx, withHooks(logger, metrics, opDescribeDBInstances),
+		opDescribeDBInstances, func(c context.Context) (*RDSHealth, error) {
+			return checker.CheckRDS(c, cfg.DBIdentifier)
+		})
 	switch {
 	case err != nil:
 		logger.Error("RDS のヘルスチェックに失敗しました", "error", err.Error())
