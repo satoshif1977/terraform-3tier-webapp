@@ -8,6 +8,13 @@ terraform.tfvars
 *.auto.tfvars
 *.tfplan
 
+# Go のビルド成果物
+# （go build をローカルで流すと lambda_go/healthcheck/healthcheck.exe が残る。
+#   64MB あるので、うっかり git add -A すると公開リポジトリに入ってしまう）
+*.exe
+*.test
+bootstrap
+
 # クラッシュログ
 crash.log
 crash.*.log
